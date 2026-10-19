@@ -596,7 +596,7 @@ if DIST_LEN > 0:
     def disturb(ctx: Context, scale: float, off: bool):
         beams: List[Beam] = ctx.obj["beams"]
         if off:
-            disturbance = np.zeros([N_ACTUATORS, DIST_LEN]) + 0.5
+            disturbance = np.zeros([N_ACTUATORS, DIST_LEN])
             [
                 beam.update_array(name="com_dist_buffer", array=disturbance)
                 for beam in beams
@@ -613,7 +613,7 @@ if DIST_LEN > 0:
             xx_flat -= xx_flat.mean()
             disturbance = np.zeros([N_ACTUATORS, DIST_LEN])
             for i, t in enumerate(np.linspace(0, 2 * np.pi, DIST_LEN + 1)[:-1]):
-                disturbance[:, i] = 0.02 * xx_flat * scale + 0.5
+                disturbance[:, i] = 0.02 * xx_flat * scale
             [
                 beam.update_array(name="com_dist_buffer", array=disturbance)
                 for beam in beams
