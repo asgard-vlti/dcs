@@ -246,6 +246,7 @@ class MyMainWidget(QtWidgets.QWidget):
 
         # boxes
         self.oboxes = []
+        self.olabels = []
         for roi in self.split_config:
             x0, y0 = self.split_config[roi]["x0"], self.split_config[roi]["y0"]
             if roi.startswith("baldr"):
@@ -264,6 +265,10 @@ class MyMainWidget(QtWidgets.QWidget):
             )
             self.oboxes.append(obox)
             self.gView_live.addItem(obox)
+            label = pg.TextItem(roi, color="r", anchor=(0.5, 1))
+            label.setParentItem(obox)
+            label.setPos(xsz / 2, ysz)
+            self.olabels.append(label)
 
         # ============= display controls =============
         y0 = 240
@@ -373,6 +378,7 @@ class MyMainWidget(QtWidgets.QWidget):
                 y0 -= full_img_height - img_height
             xsz, ysz = self.split_config[roi]["xsz"], self.split_config[roi]["ysz"]
             self.oboxes[ii].setPos(x0, y0)
+            self.olabels[ii].setText(roi)
 
     def _auto_update_roi(self):
         if self.chB_auto_roi.isChecked():
