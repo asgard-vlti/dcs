@@ -730,10 +730,69 @@ COMMANDER_REGISTER(m)
     m.def("get_search_offset", get_search_offset, "Get the search offset in microns");
     m.def("get_gd_toml_offsets", get_gd_toml_offsets, "Get the GD phasor offsets for all baselines in microns, to 3 decimal places");
     m.def("servo", set_servo_mode, "Set the servo mode",
-        commander::arg("mode", "One of 'off', 'simple', 'fight', 'lacour', 'ddspc', or 'on'.", "off"));
-    m.def("ddspc", ddspc_command, "Get or stage DDSPC tuning, or freeze the active run",
-        commander::arg("action", "'get', 'freeze', 'set-history', or a set-* DDSPC parameter action."),
-        commander::arg("value", "Value for a set action.", nlohmann::json(nullptr)));
+        commander::arg("mode",
+            "One of 'off', 'simple', 'fight', 'lacour', 'ddspc', or 'on'.\n"
+            "`servo \"ddspc\"` selects DDSPC and enables nested offload. "
+            "Entering DDSPC starts a fresh run with the staged tuning profile; "
+            "repeating this command while already in DDSPC does not apply staged changes.\n"
+            "Use `servo \"off\"` before configuring and re-entering DDSPC. "
+            "Offload is controlled separately; use `offload \"off\"` to stop it.", "off"));
+    m.def("ddspc", ddspc_command,
+        "Get or stage DDSPC tuning, or freeze the active run. "
+        "Returns JSON with configured, active, and runtime status.",
+        commander::arg("action",
+            "Enter these examples in the Heimdallr text client. "
+            "Numeric values illustrate syntax; read the current profile with `ddspc \"get\"` before tuning.\n"
+            "`ddspc \"get\"`: read status; omit the value.\n"
+            "`ddspc \"freeze\"`: queue a freeze of the active DDSPC run; omit the value. "
+            "Learning, regularization changes, and exploration stop while control continues. "
+            "Requires an active DDSPC profile; repeating a pending or completed freeze is harmless.\n"
+            "`ddspc \"set-history\" [30,3]`: stage [history,future] frame counts. "
+            "Supported pairs are [20,2], [30,3], [40,3], and [50,3]; both values must be integers "
+            "and the servo must be off.\n"
+            "`ddspc \"set-reg-start\" 1000`: stage the starting regularization; "
+            "must be finite and at least the configured reg_cutoff.\n"
+            "`ddspc \"set-reg-cutoff\" 0.01`: stage the regularization floor; "
+            "must be finite, positive, and no greater than the configured reg_start.\n"
+            "`ddspc \"set-reg-divisor\" 4`: stage the divisor used to reduce regularization "
+            "toward the cutoff; must be finite and greater than 1.\n"
+            "`ddspc \"set-reg-interval\" 200`: stage the regularization reduction interval "
+            "in valid frames; must be an integer from 1 to 2147483647.\n"
+            "`ddspc \"set-n-exploration\" 2500`: stage the exploration duration in valid frames; "
+            "must be an integer from 0 to 2147483647. Zero disables exploration.\n"
+            "`ddspc \"set-exploration-sigma\" 0.01`: stage the standard deviation of the "
+            "exploration noise in command waves, before clipping; must be finite and nonnegative.\n"
+            "`ddspc \"set-gamma\" 1.0`: stage the RLS forgetting factor; "
+            "must be finite and in (0, 1].\n"
+            "`ddspc \"set-continue-learning\" false`: stage whether learning continues after "
+            "exploration; requires a JSON boolean, true or false. False freezes the run after "
+            "exploration, immediately on entry if n_exploration is zero."),
+        commander::arg("value",
+            "Supply the number, boolean, or [history,future] array required by the action. "
+            "Omit it for get and freeze (JSON null is also accepted).\n"
+            "Setters update the in-memory configured profile for the next DDSPC entry; "
+            "they do not change the active run or save the startup TOML. "
+            "Use `ddspc \"get\"` for current values because startup configuration can override defaults.\n"
+            "To apply tuning, enter each command separately in the Heimdallr text client:\n"
+            "1. `servo \"off\"` to leave the current servo mode.\n"
+            "2. `ddspc \"get\"`, then the required set-* commands above "
+            "(for example, `ddspc \"set-history\" [30,3]`). Check each response's configured profile.\n"
+            "3. `servo \"ddspc\"` to start a fresh DDSPC run and enable nested offload.\n"
+            "4. `ddspc \"get\"` to check that active matches the intended configured profile "
+            "once the fringe tracker processes the transition. Repeating `servo \"ddspc\"` "
+            "while already selected does not apply staged changes.\n"
+            "Every successful action returns configured (the staged profile), active (the current "
+            "run's profile), and runtime (freeze_pending, frozen, and freeze_reason). "
+            "Active and runtime are null when no DDSPC profile is active, including before "
+            "the fringe tracker processes entry. The active profile is not proof of valid fringe tracking.\n"
+            "Freeze is asynchronous: poll `ddspc \"get\"` until runtime.frozen is true "
+            "and runtime.freeze_pending is false. Freeze reasons are manual or after_exploration; "
+            "freeze_reason is null before freezing. There is no unfreeze action; leave DDSPC "
+            "and re-enter to start a fresh run.\n"
+            "On an error, correct the action, value, or required servo state and check status "
+            "before continuing. If entry or freeze stays pending, check the fringe-tracker service. "
+            "To stop DDSPC, use `servo \"off\"`; to stop offload too, use `offload \"off\"`.",
+            nlohmann::json(nullptr)));
     m.def("offload", set_offload_mode, "Set the offload (slow servo) mode",
         commander::arg("mode", "One of 'off', 'nested', 'gd', 'mod', or 'manual'.", "off"));
     // Settings routines...
