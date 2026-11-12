@@ -930,7 +930,17 @@ class Watchdog:
         )
         if save_status is None:
             self.dm_save_client.reconnect()
-        return self.disk_monitor.collect(dm_save_status=save_status)
+        _, _, camera_status = self._watchdog_lazy_pirate_status(
+            "CRED1", self.watchdog_servers["CRED1"]
+        )
+        try:
+            camera_status = json.loads(camera_status)
+        except (TypeError, ValueError):
+            camera_status = None
+        camera_fps = camera_status.get("fps") if isinstance(camera_status, dict) else None
+        return self.disk_monitor.collect(
+            dm_save_status=save_status, camera_fps=camera_fps
+        )
 
 
 class MCSServer:

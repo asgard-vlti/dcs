@@ -41,6 +41,8 @@ CRED1_STREAMS = tuple(f"baldr{beam}" for beam in range(1, 5)) + (
     "hei_k2",
 )
 CRED1_WRITE_LIMIT_S = 10.0
+CRED1_FRAMES_PER_FILE = 5000  # Half of ROI.nbs in cred1_onsky_server.c.
+CRED1_WRITE_MARGIN_S = 5.0
 DM_STREAM = "DM commands"
 DM_WRITE_LIMIT_S = 10.0
 DM_FILENAME = re.compile(r"dms_T\d{2}:\d{2}:\d{2}\.fits\Z")
@@ -256,18 +258,27 @@ class DiskSavingMonitor:
                 saved[stream] = stat.st_mtime
         return saved
 
-    def _cred1_group(self, now):
+    def _cred1_group(self, now, camera_fps=None):
+        limit_s = CRED1_WRITE_LIMIT_S
+        if (
+            type(camera_fps) in (int, float)
+            and math.isfinite(camera_fps)
+            and camera_fps > 0
+        ):
+            limit_s = max(
+                limit_s, CRED1_FRAMES_PER_FILE / camera_fps + CRED1_WRITE_MARGIN_S
+            )
         try:
             saved = self._cred1_file_times(now)
         except OSError as error:
             return _group(
                 {
-                    name: _check(None, CRED1_WRITE_LIMIT_S, now, str(error))
+                    name: _check(None, limit_s, now, str(error))
                     for name in CRED1_STREAMS
                 }
             )
         checks = {
-            name: _check(saved.get(name), CRED1_WRITE_LIMIT_S, now)
+            name: _check(saved.get(name), limit_s, now)
             for name in CRED1_STREAMS
         }
         return _group(checks)
@@ -351,7 +362,7 @@ class DiskSavingMonitor:
             **_group({DM_STREAM: _check(saved, DM_WRITE_LIMIT_S, now, detail)}),
         }
 
-    def collect(self, dm_save_status=None):
+    def collect(self, dm_save_status=None, camera_fps=None):
         """Return source summaries and per-stream write ages for the ZMQ reply."""
         now = self.clock()
         try:
@@ -359,7 +370,7 @@ class DiskSavingMonitor:
         except (OSError, subprocess.CalledProcessError):
             writers = {}
         return {
-            "cred1": self._cred1_group(now),
+            "cred1": self._cred1_group(now, camera_fps),
             "dm": self._dm_group(now, dm_save_status),
             **{
                 source: self._log_group(source, writers.get(source), now)

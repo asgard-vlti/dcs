@@ -200,6 +200,34 @@ class DiskSavingMonitorTests(unittest.TestCase):
         self.now += CRED1_WRITE_LIMIT_S
         self.assertEqual(self.monitor.collect()["cred1"]["state"], "red")
 
+        saved_at = self.now - CRED1_WRITE_LIMIT_S - 0.5
+        for fps, limit_s in ((100, 55), (250, 25), (500, 15), (1000, 10), (2000, 10)):
+            with self.subTest(fps=fps):
+                self.now = saved_at + limit_s - 0.1
+                status = self.monitor.collect(camera_fps=fps)["cred1"]
+                self.assertEqual(status["state"], "green")
+                self.assertTrue(
+                    all(check["limit_s"] == limit_s for check in status["checks"].values())
+                )
+                self.now = saved_at + limit_s
+                self.assertEqual(
+                    self.monitor.collect(camera_fps=fps)["cred1"]["state"], "red"
+                )
+
+    def test_invalid_camera_fps_keeps_default_write_limit(self):
+        saved = {stream: self.now - 11 for stream in CRED1_STREAMS}
+        with patch.object(self.monitor, "_cred1_file_times", return_value=saved):
+            for fps in (None, 0, -100, float("nan"), float("inf"), "100", True):
+                with self.subTest(fps=fps):
+                    status = self.monitor.collect(camera_fps=fps)["cred1"]
+                    self.assertEqual(status["state"], "red")
+                    self.assertTrue(
+                        all(
+                            check["limit_s"] == CRED1_WRITE_LIMIT_S
+                            for check in status["checks"].values()
+                        )
+                    )
+
     def test_missing_writer_and_camera_files_are_red(self):
         status = self.monitor.collect()
         self.assertTrue(all(group["state"] == "red" for group in status.values()))
@@ -305,16 +333,23 @@ class DiskSavingMonitorTests(unittest.TestCase):
         self.assertEqual(server.z.payload, {"cred1": "ok"})
         self.assertEqual(server.data, {})
 
-    def test_disk_status_queries_dm_save_mode(self):
+    def test_disk_status_queries_dm_save_mode_and_camera_fps(self):
         watchdog = Watchdog.__new__(Watchdog)
         watchdog.disk_monitor = Mock()
         watchdog.disk_monitor.collect.return_value = {"dm": "files"}
         watchdog.dm_save_client = Mock()
+        watchdog.watchdog_servers = {"CRED1": Mock()}
+        watchdog._watchdog_lazy_pirate_status = Mock(
+            return_value=("running", "open", '{"fps": 250.0}')
+        )
         save_status = self._dm_status()
         watchdog.dm_save_client.send_payload.return_value = save_status
         self.assertEqual(watchdog.collect_disk_status(), {"dm": "files"})
         watchdog.disk_monitor.collect.assert_called_once_with(
-            dm_save_status=save_status
+            dm_save_status=save_status, camera_fps=250.0
+        )
+        watchdog._watchdog_lazy_pirate_status.assert_called_once_with(
+            "CRED1", watchdog.watchdog_servers["CRED1"]
         )
         watchdog.dm_save_client.send_payload.assert_called_once_with(
             "get_save_status", is_str=True
@@ -323,7 +358,20 @@ class DiskSavingMonitorTests(unittest.TestCase):
         watchdog.dm_save_client.send_payload.return_value = None
         watchdog.collect_disk_status()
         watchdog.dm_save_client.reconnect.assert_called_once_with()
-        watchdog.disk_monitor.collect.assert_called_with(dm_save_status=None)
+        watchdog.disk_monitor.collect.assert_called_with(
+            dm_save_status=None, camera_fps=250.0
+        )
+
+        for reply in ('{"fps": 100}', "no-reply", "{}", "null", "[]"):
+            with self.subTest(reply=reply):
+                watchdog._watchdog_lazy_pirate_status.return_value = (
+                    "running", "open", reply
+                )
+                watchdog.collect_disk_status()
+                watchdog.disk_monitor.collect.assert_called_with(
+                    dm_save_status=None,
+                    camera_fps=100 if reply == '{"fps": 100}' else None,
+                )
 
     def test_log_from_previous_utc_day_remains_visible(self):
         midnight = datetime.datetime(2026, 10, 6, tzinfo=datetime.timezone.utc)
