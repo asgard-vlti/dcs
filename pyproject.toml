@@ -46,6 +46,7 @@ sparkles = "dcs.cmd_scripts.sparkles:main"
 b-movebox = "dcs.cmd_scripts.b_movebox:main"
 b-faint-tweak-botx = "dcs.cmd_scripts.b_faint_tweak_botx:main"
 power-cycle-camera = "dcs.cmd_scripts.power_cycle_camera:main"
+cred-shutdown = "dcs.cmd_scripts.cred_shutdown:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["dcs", "minimal_baldr_python_rtc"]
