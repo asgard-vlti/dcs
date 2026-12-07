@@ -8,6 +8,8 @@
 #include <iostream>
 #include <fstream>
 #include <atomic>
+#include <array>
+#include <limits>
 #define TOML_HEADER_ONLY 0
 #include <toml.hpp>
 #include <mutex>
@@ -68,13 +70,22 @@ struct ControlU{
 
 // This is our knowledge of the DM modes
 struct ControlA{
-    Eigen::Matrix<double, N_MODES, 1> mode_amplitudes;
+    Eigen::Matrix<double, N_MODES, 1> mode_amplitudes = Eigen::Matrix<double, N_MODES, 1>::Zero();
+    Eigen::Matrix<double, N_MODES, 1> last_command = Eigen::Matrix<double, N_MODES, 1>::Constant(
+        std::numeric_limits<double>::quiet_NaN());
     Eigen::Matrix<double, N_ACTUATORS, N_MODES> modes;
+};
+
+struct MetSample {
+    double tx, ty, mx, my;
+    int servo_mode;
+    bool valid;
+    std::array<double, N_MODES> estimate, command;
 };
 
 struct TTMet_save{
     std::mutex mutex;
-    double tx[N_TTMET], ty[N_TTMET], mx[N_TTMET], my[N_TTMET];
+    MetSample samples[N_TTMET];
     unsigned int cnt;
 };
 
@@ -109,7 +120,15 @@ struct Settings
 struct TTMet
 {
     std::vector<double> tx, ty, mx, my;
+    std::vector<int> servo_mode, ho_est_valid;
+    std::vector<std::vector<double>> ho_est, ho_cmd;
+    std::string server_id;
     unsigned int cnt;
+};
+
+struct ModeFile
+{
+    std::string server_id, fits_base64;
 };
 
 struct ImAvgs
@@ -156,6 +175,7 @@ extern bool update_DM_when_off;
 extern PIDSettings settings;
 extern RTStatus rt_status;
 extern ControlU control_u;
+extern bool recon_loaded;
 extern ControlA control_a;
 extern long unsigned int cnt;
 

@@ -81,6 +81,11 @@ template <> struct adl_serializer<TTMet> {
         j["ty"] = p.ty;
         j["mx"] = p.mx;
         j["my"] = p.my;
+        j["servo_mode"] = p.servo_mode;
+        j["ho_est_valid"] = p.ho_est_valid;
+        j["ho_est"] = p.ho_est;
+        j["ho_cmd"] = p.ho_cmd;
+        j["server_id"] = p.server_id;
         j["cnt"] = p.cnt;
     }
     static void from_json(const json& j, TTMet& p) {
@@ -89,7 +94,24 @@ template <> struct adl_serializer<TTMet> {
         j.at("ty").get_to(p.ty);
         j.at("mx").get_to(p.mx);
         j.at("my").get_to(p.my);
+        j.at("servo_mode").get_to(p.servo_mode);
+        j.at("ho_est_valid").get_to(p.ho_est_valid);
+        j.at("ho_est").get_to(p.ho_est);
+        j.at("ho_cmd").get_to(p.ho_cmd);
+        j.at("server_id").get_to(p.server_id);
         j.at("cnt").get_to(p.cnt);
+    }
+   };
+template <> struct adl_serializer<ModeFile> {
+    static void to_json(json& j, const ModeFile& p) {
+        j = json::object();
+        j["server_id"] = p.server_id;
+        j["fits_base64"] = p.fits_base64;
+    }
+    static void from_json(const json& j, ModeFile& p) {
+        p = ModeFile();
+        j.at("server_id").get_to(p.server_id);
+        j.at("fits_base64").get_to(p.fits_base64);
     }
    };
 template <> struct adl_serializer<ImAvgs> {

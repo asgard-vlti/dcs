@@ -23,6 +23,8 @@ std::string recon_dir = "";
 PIDSettings settings;
 RTStatus rt_status;
 ControlU control_u;
+bool recon_loaded = false;
+static ModeFile mode_file;
 ControlA control_a;
 IMAGE DM_low;
 IMAGE DM_high;
@@ -82,7 +84,12 @@ bool read_modes(std::string filename, Eigen::Matrix<double, N_ACTUATORS, N_MODES
     long naxes[2] = {1,1};
     double *data;
 
-    if (fits_open_file(&fptr, filename.c_str(), READONLY, &status)) {
+    std::ifstream input(filename, std::ios::binary);
+    std::string bytes{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    void *buffer = bytes.data();
+    size_t size = bytes.size();
+    if (bytes.empty() || fits_open_memfile(&fptr, filename.c_str(), READONLY,
+                                          &buffer, &size, 0, nullptr, &status)) {
         error("Error opening file: %s", filename.c_str());
         return false;
     }
@@ -110,6 +117,9 @@ bool read_modes(std::string filename, Eigen::Matrix<double, N_ACTUATORS, N_MODES
     }
     delete[] data;
     fits_close_file(fptr, &status);
+    mode_file.fits_base64 = encode(bytes.data(), bytes.size());
+    mode_file.server_id = std::to_string(getpid()) + "-" +
+        std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     return true;
 }
 
@@ -146,14 +156,17 @@ bool load_reconstructor(std::string filename){
         return false;
     }
     // Fill the reconstructor matrix with the data from the fits file.
-    control_u.recon.resize(N_MODES, width*width);
+    decltype(control_u.recon) recon(N_MODES, width*width);
     for (long i = 0; i < naxes[1]; i++) {
         for (long j = 0; j < naxes[0]; j++) {
-            control_u.recon((int)j, (int)i) = data[i*naxes[0] + j];
+            recon((int)j, (int)i) = data[i*naxes[0] + j];
         }
     }
     delete[] data;
     fits_close_file(fptr, &status);
+    std::lock_guard<std::mutex> lock(dm_command_mutex);
+    control_u.recon.swap(recon);
+    recon_loaded = true;
     return true;
 }
 
@@ -268,6 +281,7 @@ bool stop_and_clear_dm(){
     control_u.tx = 0.0;
     control_u.ty = 0.0;
     control_a.mode_amplitudes.setZero();
+    control_a.last_command.setZero();
     control_u.DM.setZero();
 #ifndef SIMULATE
     std::fill_n(DM_low.array.D, N_ACTUATORS, 0.0);
@@ -357,22 +371,25 @@ void zero_tt(){
 
 TTMet get_ttmet(unsigned int last_cnt){
     TTMet ttmet_vec;
-    // Number of new ttmet values since last_cnt. Max is N_TTMET.
-    int num_ttmet = (ttmet_save.cnt - last_cnt + N_TTMET) % N_TTMET; 
-    // Fix the size of the returned vectors with ttmet_vec to num_ttmet.
-    ttmet_vec.tx.resize(num_ttmet);
-    ttmet_vec.ty.resize(num_ttmet);
-    ttmet_vec.mx.resize(num_ttmet);
-    ttmet_vec.my.resize(num_ttmet);
-    // Fill the returned vectors with the most recent num_ttmet values.
-    for (int i=0; i<num_ttmet; i++){
-        int ix = (ttmet_save.cnt - num_ttmet + i) % N_TTMET;
-        ttmet_vec.tx[i] = std::round(ttmet_save.tx[ix]*1000)/1000.0;
-        ttmet_vec.ty[i] = std::round(ttmet_save.ty[ix]*1000)/1000.0;
-        ttmet_vec.mx[i] = std::round(ttmet_save.mx[ix]*1000)/1000.0;
-        ttmet_vec.my[i] = std::round(ttmet_save.my[ix]*1000)/1000.0;
+    std::vector<MetSample> samples;
+    samples.reserve(N_TTMET);
+    {
+        std::lock_guard<std::mutex> lock(ttmet_save.mutex);
+        ttmet_vec.cnt = ttmet_save.cnt;
+        for (unsigned int ix = last_cnt % N_TTMET; ix != ttmet_vec.cnt; ix = (ix + 1) % N_TTMET)
+            samples.push_back(ttmet_save.samples[ix]);
     }
-    ttmet_vec.cnt = ttmet_save.cnt;
+    ttmet_vec.server_id = mode_file.server_id;
+    for (const auto& s : samples) {
+        ttmet_vec.tx.push_back(std::round(s.tx * 1000) / 1000);
+        ttmet_vec.ty.push_back(std::round(s.ty * 1000) / 1000);
+        ttmet_vec.mx.push_back(std::round(s.mx * 1000) / 1000);
+        ttmet_vec.my.push_back(std::round(s.my * 1000) / 1000);
+        ttmet_vec.servo_mode.push_back(s.servo_mode);
+        ttmet_vec.ho_est_valid.push_back(s.valid);
+        ttmet_vec.ho_est.emplace_back(s.estimate.begin(), s.estimate.end());
+        ttmet_vec.ho_cmd.emplace_back(s.command.begin(), s.command.end());
+    }
     return ttmet_vec;
 }
 
@@ -433,6 +450,7 @@ COMMANDER_REGISTER(m)
     m.def("flux_threshold", set_flux_threshold, "Set flux threshold", "value"_arg=100.0);
     m.def("peak", peak, "Find the current peak pixel in the average image");
     m.def("zero_tt", zero_tt, "Zero tip/tilt based on current image position");
+    m.def("mode_file", []() { return mode_file; }, "Get the loaded mode-definition FITS bytes");
     m.def("ttmet", get_ttmet, "Get the saved tip/tilt metrology", "last_cnt"_arg=0);
     m.def("poke", poke_mode, "Poke the DM with a given mode and amplitude", "mode_ix"_arg=0, "amplitude"_arg=0.1);
     m.def("stop_clear_dm", stop_and_clear_dm, "Stop the TT servo and clear its two DM channels");
@@ -476,7 +494,7 @@ int main(int argc, char* argv[]) {
     std::string recon_file = config["recon_file"].value_or("recon.fits");
     if (!load_reconstructor(recon_file)) {
         info("Failed to load reconstructor. Setting to all zeros.");
-        control_u.recon.setZero();
+        control_u.recon.setZero(N_MODES, width*width);
     }
     // Exit immediately if another instance of this server is running.
     char lockfile[256];

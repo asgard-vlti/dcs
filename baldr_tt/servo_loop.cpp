@@ -48,7 +48,6 @@ void set_dm_tilt_foc(double tx_in, double ty_in, double focus){
 // Initialise variables and arrays on startup
 void initialise_servo(){
     cnt_since_init = 0;
-    ttmet_save.cnt = 0;
     // Check the subarray.
     if (subarray.md->naxis != 2) {
         throw std::runtime_error("Subarray is not 2D");
@@ -131,6 +130,8 @@ void servo_loop(){
     initialise_servo();
     cnt = subarray.md->cnt0;
     catch_up_with_sem(&subarray, 2);
+    bool previous_frame_modulated = false;
+    bool plus_valid = false, minus_valid = false;
     while (true) {
         {
             std::lock_guard<std::mutex> dm_lock(dm_command_mutex);
@@ -248,12 +249,22 @@ void servo_loop(){
             update_DM_when_off = false;
         }
 
-        // Update the saved tip/tilt metrology.
-        ttmet_save.mx[ttmet_save.cnt] = control_u.tx;
-        ttmet_save.my[ttmet_save.cnt] = control_u.ty;
-        ttmet_save.ty[ttmet_save.cnt] = rt_status.s.ty;
-        ttmet_save.tx[ttmet_save.cnt] = rt_status.s.tx;
-        ttmet_save.cnt = (ttmet_save.cnt + 1) % N_TTMET;
+        MetSample sample{};
+        sample.tx = rt_status.s.tx;
+        sample.ty = rt_status.s.ty;
+        sample.mx = control_u.tx;
+        sample.my = control_u.ty;
+        sample.servo_mode = settings.s.servo_mode;
+        sample.estimate.fill(std::numeric_limits<double>::quiet_NaN());
+        std::copy_n(control_a.last_command.data(), N_MODES, sample.command.begin());
+        const bool modulating = sample.servo_mode != SERVO_OFF && settings.s.focus_amp != 0;
+        if (!modulating) plus_valid = minus_valid = false;
+        if (control_u.ho_ix > 0) {
+            bool& phase_valid = last_ho_sign > 0 ? plus_valid : minus_valid;
+            if (control_u.ho_ix == 1) phase_valid = true;
+            phase_valid = phase_valid && previous_frame_modulated && modulating;
+        }
+        previous_frame_modulated = modulating;
         dm_lock.unlock();
 
         // Accumulate the im_plus and im_minus images for the high-order modulation.
@@ -316,8 +327,14 @@ void servo_loop(){
             // a leaky integrator.
             {
                 std::lock_guard<std::mutex> dm_lock(dm_command_mutex);
-                if (settings.s.servo_mode == SERVO_HO) {
-                    control_a.mode_amplitudes = (1-settings.s.hol) * control_a.mode_amplitudes - settings.s.hog * control_u.recon * norm_imsub;
+                sample.servo_mode = settings.s.servo_mode;
+                if (sample.servo_mode != SERVO_OFF && (recon_loaded || sample.servo_mode == SERVO_HO)) {
+                    const Eigen::Matrix<double, N_MODES, 1> estimate = control_u.recon * norm_imsub;
+                    sample.valid = recon_loaded && plus_valid && minus_valid && estimate.allFinite();
+                    if (sample.valid)
+                        std::copy_n(estimate.data(), N_MODES, sample.estimate.begin());
+                    if (sample.servo_mode == SERVO_HO)
+                        control_a.mode_amplitudes = (1-settings.s.hol) * control_a.mode_amplitudes - settings.s.hog * estimate;
                 }
 
                 if (settings.s.servo_mode != SERVO_OFF){
@@ -327,8 +344,15 @@ void servo_loop(){
                     for (int i=0; i<N_ACTUATORS; i++)
                         DM_high.array.D[i] = control_u.DM(i);
                     ImageStreamIO_sempost(&master_DM, 1);
+                    control_a.last_command = control_a.mode_amplitudes;
                 }
+                std::copy_n(control_a.last_command.data(), N_MODES, sample.command.begin());
             }
+        }
+        {
+            std::lock_guard<std::mutex> lock(ttmet_save.mutex);
+            ttmet_save.samples[ttmet_save.cnt] = sample;
+            ttmet_save.cnt = (ttmet_save.cnt + 1) % N_TTMET;
         }
 
         // Done with critical parts. Update the boxcar average
