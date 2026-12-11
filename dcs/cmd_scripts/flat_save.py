@@ -1,9 +1,9 @@
 import pathlib
 import numpy as np
-from xaosim.shmlib import shm
+from tempfile import TemporaryDirectory
+from fcntl import flock, LOCK_EX
 import argparse
 import datetime
-import glob
 
 base_pth = pathlib.Path("~/.config/DM_flats/")
 
@@ -19,6 +19,8 @@ valid_beam_ids = [1, 2, 3, 4]
 
 
 def read_dm_total(beam_idx):
+    from xaosim.shmlib import shm
+
     s = shm(f"/dev/shm/dm{beam_idx}.im.shm", nosem=False)
     return s.get_data()
 
@@ -30,30 +32,39 @@ def push_to_archive(pth, file):
     file.rename(archive_pth / file.name)
 
 
-def save_flat_for_beam(beam_id, category):
-    # Get the current DM shape
-    dm_shape = read_dm_total(beam_id)
+def save_flat_for_beam(beam_id, category, file=None):
+    if file is None:
+        dm_shape = read_dm_total(beam_id)
+    else:
+        with pathlib.Path(file).open("rb") as stream:
+            dm_shape = np.load(stream, allow_pickle=False)
+        if not isinstance(dm_shape, np.ndarray) or dm_shape.shape != (12, 12) or dm_shape.dtype.kind not in "fiu":
+            raise ValueError(f"{file}: expected a numeric 12x12 absolute DM command")
+        if not np.isfinite(dm_shape).all() or np.any((dm_shape < 0) | (dm_shape > 1)):
+            raise ValueError(f"{file}: DM commands must be finite and in [0, 1]")
+        if np.any(dm_shape[[0, 0, 11, 11], [0, 11, 0, 11]] != 0):
+            raise ValueError(f"{file}: the four missing DM corners must be zero")
+        # flat-load copies native double bytes directly into the DM channel.
+        dm_shape = dm_shape.astype(np.float64, copy=False)
 
     # Create the directory for the beam if it doesn't exist
     beam_pth = base_pth.expanduser() / f"beam{beam_id}"
     beam_pth.mkdir(parents=True, exist_ok=True)
 
-    # Create the filename with the current timestamp
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = file_naming_format.format(category=category, timestamp=timestamp)
-    file_pth = beam_pth / filename
-
-    # Save the DM shape to a .npy file
-    np.save(file_pth, dm_shape)
-    print(f"Saved DM shape for beam {beam_id} to {file_pth}")
-
-    # move the older file to the archive if it exists
-    existing_files = glob.glob(str(beam_pth / f"{category}_*.npy"))
-    for existing_file in existing_files:
-        existing_file_pth = pathlib.Path(existing_file)
-        if existing_file_pth != file_pth:
-            push_to_archive(beam_pth, existing_file_pth)
-            print(f"Moved old file {existing_file_pth} to archive.")
+    with (beam_pth / ".flat-save.lock").open("a") as lock:
+        flock(lock, LOCK_EX)
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        file_pth = beam_pth / file_naming_format.format(category=category, timestamp=timestamp)
+        with TemporaryDirectory(dir=beam_pth) as staging:
+            pending = pathlib.Path(staging) / file_pth.name
+            np.save(pending, dm_shape)
+            pending.replace(file_pth)
+        print(f"Saved DM shape for beam {beam_id} to {file_pth}")
+        for older in beam_pth.glob(f"{category}_*.npy"):
+            if older != file_pth:
+                push_to_archive(beam_pth, older)
+                print(f"Moved old file {older} to archive.")
+    return file_pth
 
 
 def main():
@@ -72,8 +83,12 @@ def main():
         choices=categories,
         help="The category to save the flat under.",
     )
+    parser.add_argument("--file", type=pathlib.Path,
+                        help="Register an absolute 12x12 .npy flat for one beam from disk.")
     args = parser.parse_args()
+    if args.file is not None and args.beam_id == -1:
+        parser.error("--file requires one beam (1-4)")
 
     beam_ids_to_save = valid_beam_ids if args.beam_id == -1 else [args.beam_id]
     for beam_id in beam_ids_to_save:
-        save_flat_for_beam(beam_id, args.category)
+        save_flat_for_beam(beam_id, args.category, args.file)
