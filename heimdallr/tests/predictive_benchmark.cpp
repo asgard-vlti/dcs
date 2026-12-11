@@ -48,6 +48,7 @@ std::filesystem::path save_samples(
         << "\",\n  \"controller\": {\n"
         << "    \"history\": " << params.history
         << ",\n    \"future\": " << params.future
+        << ",\n    \"integral_gain\": " << params.integral_gain
         << ",\n    \"reg_start\": " << params.reg_start
         << ",\n    \"reg_cutoff\": " << params.reg_cutoff
         << ",\n    \"reg_divisor\": " << params.reg_divisor

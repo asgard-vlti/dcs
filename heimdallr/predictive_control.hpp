@@ -24,6 +24,7 @@ struct Parameters {
     double exploration_sigma = 0.01;
     double gamma = 1.0;
     bool continue_learning = true;
+    double integral_gain = 0.2;
 };
 
 inline bool supported_history_preset(int history, int future) {

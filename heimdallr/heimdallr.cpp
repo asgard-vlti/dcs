@@ -750,6 +750,8 @@ COMMANDER_REGISTER(m)
             "`ddspc \"set-history\" [30,3]`: stage [history,future] frame counts. "
             "Supported pairs are [20,2], [30,3], [40,3], and [50,3]; both values must be integers "
             "and the servo must be off.\n"
+            "`ddspc \"set-integral-gain\" 0.2` stages the per-frame integral feedback gain "
+            "for the next DDSPC run. Supply a finite, nonnegative number.\n"
             "`ddspc \"set-reg-start\" 1000`: stage the starting regularization; "
             "must be finite and at least the configured reg_cutoff.\n"
             "`ddspc \"set-reg-cutoff\" 0.01`: stage the regularization floor; "

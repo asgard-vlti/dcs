@@ -136,6 +136,7 @@ nlohmann::json snapshot_json(const SnapshotJob& job) {
           {"control_features", model.control_features}}},
         {"parameters",
          {{"reg_start", number_json(p.reg_start, nonfinite)},
+          {"integral_gain", number_json(p.integral_gain, nonfinite)},
           {"reg_cutoff", number_json(p.reg_cutoff, nonfinite)},
           {"reg_divisor", number_json(p.reg_divisor, nonfinite)},
           {"reg_interval", p.reg_interval},

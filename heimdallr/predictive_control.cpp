@@ -9,6 +9,9 @@
 namespace heimdallr_ddspc {
 
 void validate(const Parameters& params) {
+    if (!std::isfinite(params.integral_gain) || params.integral_gain < 0.0) {
+        throw std::invalid_argument("ddspc.integral_gain must be finite and nonnegative");
+    }
     if (!std::isfinite(params.reg_cutoff) || params.reg_cutoff <= 0.0) {
         throw std::invalid_argument("ddspc.reg_cutoff must be finite and positive");
     }
@@ -231,7 +234,7 @@ Modes PredictiveControl<HistoryLength, FutureLength>::propose(
         past_.template segment<3>(offset) = errors_.get(-i);
         offset += 3;
     }
-    Modes delta = predictive_ * past_ - 0.2 * error;
+    Modes delta = predictive_ * past_ - params_.integral_gain * error;
     if (exploration_enabled && iterations_ < params_.n_exploration) {
         delta += (normal_draw * params_.exploration_sigma)
                      .cwiseMax(-0.4).cwiseMin(0.4);

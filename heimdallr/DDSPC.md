@@ -36,6 +36,11 @@ The other setters are `set-reg-cutoff`, `set-reg-divisor`, `set-reg-interval`,
 `set-n-exploration`, `set-exploration-sigma`, `set-gamma`, and
 `set-continue-learning`. For example,
 `ddspc "set-continue-learning" false` stages a freeze after exploration.
+`ddspc "set-integral-gain" 0.2` stages the per-frame integral feedback gain.
+Each DDSPC command increment includes `-integral_gain * current_error` in
+addition to the learned correction. The gain is independent of Heimdallr's
+`kp` and is recorded in each snapshot as `parameters.integral_gain`. Older
+snapshots omit this field and used a fixed gain of 0.2.
 While the servo is off, `ddspc "set-history" [20,2]` selects a history and
 future-frame preset for the next DDSPC run. The supported pairs are `[20,2]`,
 `[30,3]`, `[40,3]`, and `[50,3]`. `ddspc "get"` reports the selected pair in

@@ -41,12 +41,18 @@ void check_preset() {
     heimdallr_ddspc::Parameters params;
     params.history = HistoryLength;
     params.future = FutureLength;
+    params.integral_gain = 0.125;
     DdspcServo servo;
     Telescopes dm = Telescopes::Zero();
     servo.enter(params);
+    const Telescopes first_phase(1.0, -1.0, 0.0, 0.0);
+    dm = servo.propose(first_phase, dm, 2.1, 6.0, 0.4, Modes::Zero());
+    check(dm.isApprox(first_phase * (params.integral_gain * 2.1 / 6.0)),
+          "First piston command did not use the integral gain");
+    servo.update(dm, 2.1, 6.0);
     constexpr int training_delay = HistoryLength + FutureLength;
     constexpr int frames = training_delay + 4;
-    advance(servo, dm, frames);
+    advance(servo, dm, frames - 1);
     check(servo.controller<HistoryLength, FutureLength>().rls_updates() == 4,
           "Preset training delay is wrong");
     auto active = servo.snapshot_for_off();
@@ -56,6 +62,8 @@ void check_preset() {
           "Preset active model dimensions are wrong");
     SnapshotJob job{std::move(active), 1791200000000000000, 1, "servo"};
     const auto data = heimdallr_ddspc::snapshot_json(job);
+    check(data["parameters"]["integral_gain"] == params.integral_gain,
+          "Saved integral gain differs from the gain used by the controller");
     check(data["schema_version"] == 1 &&
               data["dimensions"]["history"] == HistoryLength &&
               data["dimensions"]["future"] == FutureLength &&

@@ -16,6 +16,7 @@ namespace heimdallr_ddspc {
 inline nlohmann::json profile_json(const Parameters& p) {
     return {{"history", p.history},
             {"future", p.future},
+            {"integral_gain", p.integral_gain},
             {"reg_start", p.reg_start},
             {"reg_cutoff", p.reg_cutoff},
             {"reg_divisor", p.reg_divisor},
@@ -83,6 +84,7 @@ inline Parameters read_config(const toml::table& table) {
         field = parsed->get();
     };
     read_double("reg_start", p.reg_start);
+    read_double("integral_gain", p.integral_gain);
     read_double("reg_cutoff", p.reg_cutoff);
     read_double("reg_divisor", p.reg_divisor);
     read_int("reg_interval", p.reg_interval);
@@ -131,6 +133,7 @@ inline void stage_parameter(Parameters& configured, const std::string& action,
     } else {
         const double number = value.get<double>();
         if (action == "set-reg-start") next.reg_start = number;
+        else if (action == "set-integral-gain") next.integral_gain = number;
         else if (action == "set-reg-cutoff") next.reg_cutoff = number;
         else if (action == "set-reg-divisor") next.reg_divisor = number;
         else if (action == "set-exploration-sigma")

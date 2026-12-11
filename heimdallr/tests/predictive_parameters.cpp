@@ -40,18 +40,18 @@ int main() {
               configured.reg_divisor == 5.0 && configured.reg_interval == 100 &&
               configured.n_exploration == 500 &&
               configured.exploration_sigma == 0.01 && configured.gamma == 1.0 &&
-              configured.continue_learning,
+              configured.continue_learning && configured.integral_gain == 0.2,
           "Incorrect default profile");
 
     const auto overrides = toml::parse(
-        "[ddspc]\nreg_start = 100.0\nreg_cutoff = 0.2\n"
+        "[ddspc]\nintegral_gain = 0.15\nreg_start = 100.0\nreg_cutoff = 0.2\n"
         "reg_divisor = 10.0\nreg_interval = 2\nn_exploration = 2\n"
         "exploration_sigma = 0.1\ngamma = 0.5\ncontinue_learning = false\n");
     configured = read_config(overrides);
     check(configured.reg_start == 100.0 && configured.reg_divisor == 10.0 &&
               configured.reg_interval == 2 && configured.n_exploration == 2 &&
               configured.exploration_sigma == 0.1 && configured.gamma == 0.5 &&
-              !configured.continue_learning,
+              !configured.continue_learning && configured.integral_gain == 0.15,
           "Incorrect TOML overrides");
     rejects([&] { read_config(toml::parse("ddspc = 1")); });
     rejects([&] { read_config(toml::parse("[ddspc]\ngamma = 0.0")); });
@@ -70,6 +70,11 @@ int main() {
     Parameters active = configured;
     const auto before = execute_command(configured, &active, "get", nullptr);
     check(before["configured"] == before["active"], "Initial profiles differ");
+    const auto gain = execute_command(configured, &active, "set-integral-gain", 0.0);
+    check(gain["configured"]["integral_gain"] == 0.0 &&
+              gain["active"]["integral_gain"] == 0.15,
+          "Integral gain was not staged for the next run");
+    rejects([&] { execute_command(configured, &active, "set-integral-gain", -0.1); });
     const auto after = execute_command(configured, &active, "set-reg-start", 200.0);
     check(after["configured"]["reg_start"] == 200.0 &&
               after["active"]["reg_start"] == 100.0,
